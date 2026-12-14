@@ -67,41 +67,50 @@ public class AlarmRuleQueryHandler
             condition = condition.And(options.StartTime.HasValue, x => x.CreationTime >= options.StartTime);
             condition = condition.And(options.EndTime.HasValue, x => x.CreationTime <= options.EndTime);
         }
-        condition = condition.And(!string.IsNullOrEmpty(options.ProjectIdentity), x => x.ProjectIdentity == options.ProjectIdentity);
-        condition = condition.And(!string.IsNullOrEmpty(options.AppIdentity), x => x.AppIdentity == options.AppIdentity);
-        await AppendProjectAppFilterAsync(options, condition);
+        condition = await AppendProjectAppFilterAsync(options, condition);
         condition = condition.And(!string.IsNullOrEmpty(options.MetricId), x => x.MetricMonitorItems.Any(x => x.Aggregation.Name == options.MetricId));
         return condition;
     }
 
-    private async Task AppendProjectAppFilterAsync(GetAlarmRuleInputDto options, Expression<Func<AlarmRuleQueryModel, bool>> condition)
+    /// <summary>
+    /// 默认按团队下的项目进行限制；ProjectIdentity、AppIdentity 只有属于该团队时才作为查询条件，否则忽略该条件。
+    /// 注意：Expression.And 返回的是新的表达式，必须将结果返回给调用方。
+    /// </summary>
+    private async Task<Expression<Func<AlarmRuleQueryModel, bool>>> AppendProjectAppFilterAsync(GetAlarmRuleInputDto options, Expression<Func<AlarmRuleQueryModel, bool>> condition)
     {
         var projects = await _pmClient.ProjectService.GetListByTeamIdsAsync(new List<Guid>() { options.TeamId }, _multiEnvironment.CurrentEnvironment);
         if (projects == null || !projects.Any())
         {
-            condition = condition.And(x => false);
-            return;
+            return condition.And(x => false);
         }
 
-        if (!string.IsNullOrEmpty(options.ProjectIdentity))
+        // 默认限制在团队的项目范围内
+        var teamProjectIdentities = projects.Select(p => p.Identity).ToList();
+        condition = condition.And(x => teamProjectIdentities.Contains(x.ProjectIdentity));
+
+        // 项目属于团队才生效，否则忽略
+        var project = string.IsNullOrEmpty(options.ProjectIdentity)
+            ? null
+            : projects.Find(p => p.Identity == options.ProjectIdentity);
+        if (project != null)
         {
-            if (!projects.Exists(project => project.Identity == options.ProjectIdentity))
-            {
-                condition = condition.And(y => false);
-                return;
-            }
-
-            if (!string.IsNullOrEmpty(options.AppIdentity))
-            {
-                var project = projects.Find(p => p.Identity == options.ProjectIdentity)!;
-                var apps = await _pmClient.AppService.GetListByProjectIdsAsync(new List<int>() { project.Id });
-                if (apps == null || !apps.Exists(app => app.Identity == options.AppIdentity))
-                {
-                    condition = condition.And(y => false);
-                    return;
-                }
-            }
+            condition = condition.And(x => x.ProjectIdentity == options.ProjectIdentity);
         }
+
+        if (string.IsNullOrEmpty(options.AppIdentity))
+        {
+            return condition;
+        }
+
+        // 应用属于团队（指定了有效项目时仅在该项目下查找，否则在团队所有项目下查找）才生效，否则忽略
+        var projectIds = project != null ? new List<int>() { project.Id } : projects.Select(p => p.Id).ToList();
+        var apps = await _pmClient.AppService.GetListByProjectIdsAsync(projectIds);
+        if (apps != null && apps.Exists(app => app.Identity == options.AppIdentity))
+        {
+            condition = condition.And(x => x.AppIdentity == options.AppIdentity);
+        }
+
+        return condition;
     }
 
     private async Task FillAlarmRuleDtos(List<AlarmRuleDto> dtos)
