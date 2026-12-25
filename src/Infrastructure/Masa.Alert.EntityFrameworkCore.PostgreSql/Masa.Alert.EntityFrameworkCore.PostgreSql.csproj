@@ -3,6 +3,7 @@
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <UserSecretsId>lonsid-secrets</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
@@ -18,9 +19,6 @@
 
   <ItemGroup>
     <None Update="appsettings.PostgreSql.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Update="appsettings.secrets.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
